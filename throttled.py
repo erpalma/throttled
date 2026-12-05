@@ -271,6 +271,8 @@ MCHBAR_ADDRESS_MASKS_BY_PCI_DEVICE = {
     0x4E28: MCHBAR_ADDRESS_MASK_39_15,
     # Tiger Lake (Linux igen6 tgl_cfg).
     0x9A14: MCHBAR_ADDRESS_MASK_39_17,
+    # Tiger Lake-H 8-core (i7-11850H; verified live, same 39:17 layout as 0x9A14).
+    0x9A36: MCHBAR_ADDRESS_MASK_39_17,
     # Alder Lake (Linux igen6 adl_cfg).
     0x4601: MCHBAR_ADDRESS_MASK_42_17,
     0x4602: MCHBAR_ADDRESS_MASK_42_17,
