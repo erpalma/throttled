@@ -269,8 +269,12 @@ MCHBAR_ADDRESS_MASKS_BY_PCI_DEVICE = {
     0x4E14: MCHBAR_ADDRESS_MASK_39_15,
     0x4E24: MCHBAR_ADDRESS_MASK_39_15,
     0x4E28: MCHBAR_ADDRESS_MASK_39_15,
-    # Tiger Lake (Linux igen6 tgl_cfg).
+    # Tiger Lake (Linux igen6 tgl_cfg, coreboot PCI_DID_INTEL_TGL_ID_*; 128 KiB 39:17 MCHBAR).
+    0x9A02: MCHBAR_ADDRESS_MASK_39_17,
+    0x9A04: MCHBAR_ADDRESS_MASK_39_17,
+    0x9A12: MCHBAR_ADDRESS_MASK_39_17,
     0x9A14: MCHBAR_ADDRESS_MASK_39_17,
+    0x9A26: MCHBAR_ADDRESS_MASK_39_17,
     # Tiger Lake-H 8-core (i7-11850H; verified live, same 39:17 layout as 0x9A14).
     0x9A36: MCHBAR_ADDRESS_MASK_39_17,
     # Alder Lake (Linux igen6 adl_cfg).
