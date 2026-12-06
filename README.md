@@ -14,13 +14,6 @@ cTDP, HWP hints, and live throttling diagnostics. With Secure Boot and Kernel
 Lockdown it falls back to the kernel's own power-limit, thermal, and cpufreq
 interfaces.
 
-> [!NOTE]
-> Secure Boot and Kernel Lockdown support is being tested on the
-> [`lockdown-sysfs`](https://github.com/erpalma/throttled/tree/lockdown-sysfs)
-> branch. See the
-> [call for testing](https://github.com/erpalma/throttled/discussions/431) to
-> try it and report results.
-
 > [!CAUTION]
 > `throttled` runs as root and writes directly to CPU and chipset registers.
 > Incorrect power, temperature, voltage, or current values can make a system
@@ -69,20 +62,20 @@ daemon, default configuration, and service definition.
 
 | System | Package |
 | --- | --- |
-| Debian-family system with `python3-dbus-fast` | [DEB](https://github.com/erpalma/throttled/releases/download/v0.13/throttled_0.13_all.deb) |
-| Fedora-family system | [RPM](https://github.com/erpalma/throttled/releases/download/v0.13/throttled-0.13-1.noarch.rpm) |
-| Alpine edge/testing | [APK](https://github.com/erpalma/throttled/releases/download/v0.13/throttled_0.13-1_noarch.apk) |
-| Python 3.10+ | [wheel](https://github.com/erpalma/throttled/releases/download/v0.13/throttled-0.13-py3-none-any.whl) |
-| Packagers | [source archive](https://github.com/erpalma/throttled/releases/download/v0.13/throttled-0.13.tar.gz) |
+| Debian-family system with `python3-dbus-fast` | [DEB](https://github.com/erpalma/throttled/releases/download/v0.14/throttled_0.14_all.deb) |
+| Fedora-family system | [RPM](https://github.com/erpalma/throttled/releases/download/v0.14/throttled-0.14-1.noarch.rpm) |
+| Alpine edge/testing | [APK](https://github.com/erpalma/throttled/releases/download/v0.14/throttled_0.14-1_noarch.apk) |
+| Python 3.10+ | [wheel](https://github.com/erpalma/throttled/releases/download/v0.14/throttled-0.14-py3-none-any.whl) |
+| Packagers | [source archive](https://github.com/erpalma/throttled/releases/download/v0.14/throttled-0.14.tar.gz) |
 
 Verify downloads with the
-[`SHA256SUMS`](https://github.com/erpalma/throttled/releases/download/v0.13/SHA256SUMS)
+[`SHA256SUMS`](https://github.com/erpalma/throttled/releases/download/v0.14/SHA256SUMS)
 file published with the release.
 
 DEB:
 
 ```sh
-sudo apt install ./throttled_0.13_all.deb
+sudo apt install ./throttled_0.14_all.deb
 ```
 
 On a running systemd host, the DEB enables and starts the service.
@@ -90,14 +83,14 @@ On a running systemd host, the DEB enables and starts the service.
 Fedora:
 
 ```sh
-sudo dnf install ./throttled-0.13-1.noarch.rpm
+sudo dnf install ./throttled-0.14-1.noarch.rpm
 sudo systemctl enable --now throttled.service
 ```
 
 Alpine:
 
 ```sh
-doas apk add --allow-untrusted ./throttled_0.13-1_noarch.apk
+doas apk add --allow-untrusted ./throttled_0.14-1_noarch.apk
 doas rc-update add throttled default
 doas rc-service throttled start
 ```
