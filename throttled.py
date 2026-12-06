@@ -1244,7 +1244,15 @@ def reload_config():
     if not config_is_enabled(config):
         log('[I] Reloading changes.')
         return config, defaultdict(dict)
+    requested_backend = config.get('GENERAL', 'Backend', fallback='auto')
+    if requested_backend != 'auto' and requested_backend != BACKEND:
+        warning(
+            f'Changing "Backend" to "{requested_backend:s}" requires a restart; keeping "{BACKEND:s}".',
+            oneshot=False,
+        )
     regs = calc_reg_values(get_cpu_platform_info(), config)
+    if BACKEND == 'sysfs':
+        check_sysfs_coverage(config, regs)
     undervolt(config)
     set_icc_max(config)
     set_hwp(_hwp_mode(config))

@@ -421,6 +421,77 @@ class SysfsBackendTests(unittest.TestCase):
 
         self.assertIn(f'RestartPreventExitStatus={self.throttled.EXIT_ACCESS_DENIED}', service)
 
+    def test_reload_config_warns_when_backend_changes(self):
+        throttled = self.throttled
+        throttled.BACKEND = 'sysfs'
+        throttled.SYSFS_TARGETS['tcc'] = {'path': '/nonexistent', 'max': 63}
+        config_path = self.sysfs.write(
+            'throttled.conf',
+            '[GENERAL]\nEnabled: True\nBackend: msr\n[AC]\nUpdate_Rate_s: 5\nTrip_Temp_C: 85\n',
+        )
+        throttled.args.config = str(config_path)
+
+        with (
+            mock.patch.object(throttled, 'get_cpu_platform_info', return_value={'feature_programmable_temperature_target': 1, 'feature_programmable_tdp_limit': 0}),
+            mock.patch.object(throttled, 'get_critical_temp', return_value=100),
+            mock.patch.object(throttled, 'undervolt'),
+            mock.patch.object(throttled, 'set_icc_max'),
+            mock.patch.object(throttled, 'set_hwp'),
+            mock.patch.object(throttled, 'warning') as warning,
+            mock.patch.object(throttled, 'log'),
+        ):
+            throttled.reload_config()
+
+        self.assertIn(
+            'Changing "Backend" to "msr" requires a restart; keeping "sysfs".',
+            [call.args[0] for call in warning.call_args_list],
+        )
+
+    def test_reload_config_rechecks_sysfs_coverage(self):
+        throttled = self.throttled
+        throttled.BACKEND = 'sysfs'
+        throttled.SYSFS_TARGETS['tcc'] = {'path': '/nonexistent', 'max': 63}
+        config_path = self.sysfs.write(
+            'throttled.conf',
+            '[GENERAL]\nEnabled: True\nBackend: sysfs\n[AC]\nUpdate_Rate_s: 5\nTrip_Temp_C: 85\n'
+            '[UNDERVOLT]\nCORE: -50\nCACHE: -50\n',
+        )
+        throttled.args.config = str(config_path)
+
+        platform_info = {'feature_programmable_temperature_target': 1, 'feature_programmable_tdp_limit': 0}
+        with (
+            mock.patch.object(throttled, 'get_cpu_platform_info', return_value=platform_info),
+            mock.patch.object(throttled, 'get_critical_temp', return_value=100),
+            mock.patch.object(throttled, 'undervolt'),
+            mock.patch.object(throttled, 'set_icc_max'),
+            mock.patch.object(throttled, 'set_hwp'),
+            mock.patch.object(throttled, 'warning') as warning,
+            mock.patch.object(throttled, 'log'),
+        ):
+            throttled.reload_config()
+
+        self.assertIn(
+            'Undervolt cannot be applied through kernel interfaces: ignoring it.',
+            [call.args[0] for call in warning.call_args_list],
+        )
+
+        # Removing the applicable sysfs setting causes reload_config() to exit with EXIT_ACCESS_DENIED
+        self.sysfs.write(
+            'throttled.conf',
+            '[GENERAL]\nEnabled: True\nBackend: sysfs\n[AC]\nUpdate_Rate_s: 5\n'
+            '[UNDERVOLT]\nCORE: -50\nCACHE: -50\n',
+        )
+        with (
+            mock.patch.object(throttled, 'get_cpu_platform_info', return_value=platform_info),
+            mock.patch.object(throttled, 'warning'),
+            mock.patch.object(throttled, 'log'),
+            redirect_stderr(io.StringIO()),
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                throttled.reload_config()
+
+        self.assertEqual(raised.exception.code, throttled.EXIT_ACCESS_DENIED)
+
 
 if __name__ == '__main__':
     unittest.main()
