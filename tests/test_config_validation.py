@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 from unittest import mock
 
@@ -56,7 +57,7 @@ class ConfigValidationTests(unittest.TestCase):
         throttled.UNSUPPORTED_FEATURES.extend(('UNDERVOLT', 'ICCMAX'))
         with (
             mock.patch.object(throttled, 'readmsr', side_effect=readmsr),
-            mock.patch.object(throttled, 'time', side_effect=(0, 1)),
+            mock.patch.object(throttled, 'monotonic', side_effect=(0, 1)),
             mock.patch.object(throttled, 'log') as log,
         ):
             throttled.monitor(StopAfterWait(), 1, cpuid=cpuid)
@@ -160,7 +161,7 @@ class ConfigValidationTests(unittest.TestCase):
             return 0
 
         with mock.patch.object(throttled, 'readmsr', side_effect=readmsr):
-            with mock.patch.object(throttled, 'time', side_effect=(0, 0, 0, 1, 1, 1)):
+            with mock.patch.object(throttled, 'monotonic', side_effect=(0, 0, 0, 1, 1, 1)):
                 with mock.patch.object(throttled, 'get_undervolt', return_value=dict.fromkeys(throttled.VOLTAGE_PLANES, 0)):
                     with mock.patch.object(throttled, 'get_icc_max', return_value=dict.fromkeys(throttled.CURRENT_PLANES, 0)):
                         with mock.patch.object(throttled, 'log') as log:
@@ -683,6 +684,123 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertEqual(config.getfloat('UNDERVOLT', 'CACHE'), -100)
         self.assertEqual(config.getfloat('ICCMAX.AC', 'CORE'), 0.0)
         self.assertEqual(config.getfloat('ICCMAX.AC', 'GPU'), 100)
+
+    def test_loader_rejects_malformed_and_out_of_range_ctdp(self):
+        throttled = load_throttled()
+        throttled.args.config = self.write_config(
+            '[DEFAULT]\ncTDP: bad\n[GENERAL]\nEnabled: True\n'
+            '[AC]\nUpdate_Rate_s: 5\ncTDP: 1.5\n'
+            '[BATTERY]\nUpdate_Rate_s: 5\ncTDP: 3\n'
+        )
+
+        with mock.patch.object(throttled, 'warning') as warning:
+            config = throttled.load_config()
+
+        self.assertIsNone(config.getint('AC', 'cTDP', fallback=None))
+        self.assertIsNone(config.getint('BATTERY', 'cTDP', fallback=None))
+        messages = [call.args[0] for call in warning.call_args_list]
+        self.assertEqual(len(messages), 3)
+        self.assertTrue(any('[AC]' in message for message in messages))
+        self.assertTrue(any('[DEFAULT]' in message for message in messages))
+        self.assertTrue(any('[BATTERY]' in message for message in messages))
+
+        for value in ('-1', 'auto', '95%'):
+            with self.subTest(value=value):
+                throttled = load_throttled()
+                throttled.args.config = self.write_config(
+                    f'[GENERAL]\nEnabled: True\n[AC]\nUpdate_Rate_s: 5\ncTDP: {value}\n'
+                )
+                with mock.patch.object(throttled, 'warning'):
+                    config = throttled.load_config()
+                self.assertIsNone(config.getint('AC', 'cTDP', fallback=None))
+
+    def test_loader_accepts_valid_ctdp_values(self):
+        for value in (0, 1, 2):
+            with self.subTest(value=value):
+                throttled = load_throttled()
+                throttled.args.config = self.write_config(
+                    f'[GENERAL]\nEnabled: True\n[AC]\nUpdate_Rate_s: 5\ncTDP: {value}\n'
+                )
+                config = throttled.load_config()
+                self.assertEqual(config.getint('AC', 'cTDP'), value)
+
+    def test_calc_reg_values_warns_and_skips_locked_or_unsupported_ctdp(self):
+        throttled = load_throttled()
+        config = throttled.configparser.ConfigParser()
+        config.read_dict({'AC': {'Update_Rate_s': '5', 'cTDP': '1'}})
+
+        unsupported = {
+            'feature_programmable_temperature_target': 0,
+            'feature_programmable_tdp_limit': 0,
+            'number_of_additional_tdp_profiles': 0,
+        }
+        with mock.patch.object(throttled, 'warning') as warning:
+            regs = throttled.calc_reg_values(unsupported, config)
+        self.assertNotIn('MSR_CONFIG_TDP_CONTROL', regs['AC'])
+        self.assertIn('cTDP setting not supported by this CPU', [c.args[0] for c in warning.call_args_list])
+
+        missing_profile = {
+            'feature_programmable_temperature_target': 0,
+            'feature_programmable_tdp_limit': 1,
+            'number_of_additional_tdp_profiles': 0,
+        }
+        throttled.log_history.clear()
+        with mock.patch.object(throttled, 'warning') as warning:
+            regs = throttled.calc_reg_values(missing_profile, config)
+        self.assertNotIn('MSR_CONFIG_TDP_CONTROL', regs['AC'])
+        self.assertIn(
+            'The configured cTDP profile is not supported by this CPU',
+            [c.args[0] for c in warning.call_args_list],
+        )
+
+        supported = {
+            'feature_programmable_temperature_target': 0,
+            'feature_programmable_tdp_limit': 1,
+            'number_of_additional_tdp_profiles': 2,
+        }
+        throttled.log_history.clear()
+        with mock.patch.object(throttled, 'readmsr', return_value=1) as readmsr:
+            with mock.patch.object(throttled, 'warning') as warning:
+                regs = throttled.calc_reg_values(supported, config)
+        readmsr.assert_called_once_with('MSR_CONFIG_TDP_CONTROL', 31, 31, cpu=0)
+        self.assertNotIn('MSR_CONFIG_TDP_CONTROL', regs['AC'])
+        self.assertIn(
+            'MSR_CONFIG_TDP_CONTROL is locked by firmware: ignoring cTDP.',
+            [c.args[0] for c in warning.call_args_list],
+        )
+
+        with mock.patch.object(throttled, 'readmsr', return_value=0):
+            with mock.patch.object(throttled, 'warning'):
+                regs = throttled.calc_reg_values(supported, config)
+        self.assertEqual(regs['AC']['MSR_CONFIG_TDP_CONTROL'], 1)
+
+    def test_monitor_handles_zero_elapsed_time(self):
+        throttled = load_throttled()
+        throttled.MONITOR_POWER_DOMAINS = {'Package': 'MSR_INTEL_PKG_ENERGY_STATUS'}
+        throttled.UNSUPPORTED_FEATURES.extend(('UNDERVOLT', 'ICCMAX'))
+
+        with (
+            mock.patch.object(throttled, 'readmsr', return_value=0),
+            mock.patch.object(throttled, 'monotonic', side_effect=(5.0, 5.0)),
+            mock.patch.object(throttled, 'log') as log,
+        ):
+            throttled.monitor(StopAfterWait(), 1)
+
+        output = next(call.args[0] for call in log.call_args_list if 'Package:' in call.args[0])
+        self.assertIn('Package: 0.0 W', output)
+        self.assertIn('Total: 0.0 W', output)
+
+    def test_monitor_thread_crash_exits_the_process(self):
+        throttled = load_throttled()
+
+        with mock.patch.object(throttled, '_monitor', side_effect=RuntimeError('boom')):
+            with mock.patch.object(throttled.os, '_exit') as os_exit:
+                with mock.patch.object(throttled, 'warning'):
+                    thread = Thread(target=throttled.monitor, args=(StopAfterWait(), 1))
+                    thread.start()
+                    thread.join()
+
+        os_exit.assert_called_once_with(1)
 
 
 if __name__ == '__main__':

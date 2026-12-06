@@ -132,7 +132,12 @@ class PR394FixTests(unittest.TestCase):
             0x3E34: throttled.MCHBAR_ADDRESS_MASK_39_15,  # Whiskey Lake (#437)
             0x3ED0: throttled.MCHBAR_ADDRESS_MASK_39_15,  # Coffee Lake-U
             0x9B51: throttled.MCHBAR_ADDRESS_MASK_39_15,  # Comet Lake-U 6+2
+            0x9A02: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake-UP4 2-core
+            0x9A04: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake-UP3 2-core
+            0x9A12: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake-UP4 4-core
             0x9A14: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake
+            0x9A26: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake-H 6-core
+            0x9A36: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake-H 8-core
             0x4601: throttled.MCHBAR_ADDRESS_MASK_42_17,  # Alder Lake
             0xA706: throttled.MCHBAR_ADDRESS_MASK_42_17,  # Raptor Lake
             0x7D21: throttled.MCHBAR_ADDRESS_MASK_42_17,  # Meteor Lake
@@ -266,6 +271,20 @@ class PR394FixTests(unittest.TestCase):
 
         with mock.patch.object(throttled, '_read_host_bridge_identity', return_value=(0x8086, 0x9A14)):
             with mock.patch.object(throttled, '_read_mchbar_dword', side_effect=(0x30001, 0) * 2):
+                with mock.patch.object(throttled, 'warning'):
+                    self.assertIsNone(throttled.read_mchbar_base())
+
+    def test_mchbar_reader_validates_the_tiger_lake_h_128k_layout(self):
+        throttled = load_throttled()
+
+        # Value read on an i7-11850H (8086:9a36): MCHBAR enabled at 0xfedc0000
+        with mock.patch.object(throttled, '_read_host_bridge_identity', return_value=(0x8086, 0x9A36)):
+            with mock.patch.object(throttled, '_read_mchbar_dword', side_effect=(0xFEDC0001, 0)):
+                self.assertEqual(throttled.read_mchbar_base(), 0xFEDC0000)
+
+        # bit 16 is reserved in the 128 KiB-aligned layout
+        with mock.patch.object(throttled, '_read_host_bridge_identity', return_value=(0x8086, 0x9A36)):
+            with mock.patch.object(throttled, '_read_mchbar_dword', side_effect=(0xFEDD0001, 0) * 2):
                 with mock.patch.object(throttled, 'warning'):
                     self.assertIsNone(throttled.read_mchbar_base())
 

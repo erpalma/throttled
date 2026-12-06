@@ -7,6 +7,7 @@ import gzip
 import math
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from errno import EACCES, EBUSY, EIO, ENOENT, EPERM
 from platform import uname
 from subprocess import check_output, CalledProcessError, PIPE
 from threading import Event, Lock, Thread, current_thread, main_thread
-from time import time
+from time import monotonic
 
 from mmio import MMIO, MMIOError
 from throttled_version import __version__
@@ -278,8 +279,14 @@ MCHBAR_ADDRESS_MASKS_BY_PCI_DEVICE = {
     0x4E14: MCHBAR_ADDRESS_MASK_39_15,
     0x4E24: MCHBAR_ADDRESS_MASK_39_15,
     0x4E28: MCHBAR_ADDRESS_MASK_39_15,
-    # Tiger Lake (Linux igen6 tgl_cfg).
+    # Tiger Lake (Linux igen6 tgl_cfg, coreboot PCI_DID_INTEL_TGL_ID_*; 128 KiB 39:17 MCHBAR).
+    0x9A02: MCHBAR_ADDRESS_MASK_39_17,
+    0x9A04: MCHBAR_ADDRESS_MASK_39_17,
+    0x9A12: MCHBAR_ADDRESS_MASK_39_17,
     0x9A14: MCHBAR_ADDRESS_MASK_39_17,
+    0x9A26: MCHBAR_ADDRESS_MASK_39_17,
+    # Tiger Lake-H 8-core (i7-11850H; verified live, same 39:17 layout as 0x9A14).
+    0x9A36: MCHBAR_ADDRESS_MASK_39_17,
     # Alder Lake (Linux igen6 adl_cfg).
     0x4601: MCHBAR_ADDRESS_MASK_42_17,
     0x4602: MCHBAR_ADDRESS_MASK_42_17,
@@ -978,6 +985,18 @@ def load_config():
                     f'[!] Overriding invalid "Trip_Temp_C" value in "{power_source:s}": {trip_temp:.1f} -> {valid_trip_temp:.1f}'
                 )
 
+        c_tdp = None
+        for _ in range(2):
+            try:
+                c_tdp = config.getint(power_source, 'cTDP', fallback=None)
+                if c_tdp is None or 0 <= c_tdp <= 2:
+                    break
+                raise ValueError(c_tdp)
+            except (ValueError, configparser.InterpolationError):
+                c_tdp = None
+                section = _remove_config_option(config, power_source, 'cTDP')
+                warning(f'Invalid "cTDP" value in [{section:s}]: ignoring it.', oneshot=False)
+
     # handle the case where only one of UNDERVOLT.AC, UNDERVOLT.BATTERY keys exists
     # by forcing the other key to all zeros (ie. no undervolt); synthesizing it
     # before the vetting below puts its [DEFAULT]-inherited planes through it too
@@ -1099,33 +1118,33 @@ def calc_reg_values(platform_info, config):
         if (PL1_Tdp_W, PL1_Duration_s, PL2_Tdp_W, PL2_Duration_s).count(None) < 4:
             power_unit = get_power_unit()
             cur_pkg_power_limits = get_cur_pkg_power_limits()
-            if PL1_Tdp_W is None:
-                PL1 = cur_pkg_power_limits['PL1']
-                log(f'[I] {power_source:s} PL1_Tdp_W disabled in config.')
-            else:
-                PL1 = int(round(PL1_Tdp_W / power_unit))
-
-            if PL1_Duration_s is None:
-                TW1 = cur_pkg_power_limits['TW1']
-                log(f'[I] {power_source:s} PL1_Duration_s disabled in config.')
-            else:
-                Y, Z = calc_time_window_vars(PL1_Duration_s)
-                TW1 = Y | (Z << 5)
-
-            if PL2_Tdp_W is None:
-                PL2 = cur_pkg_power_limits['PL2']
-                log(f'[I] {power_source:s} PL2_Tdp_W disabled in config.')
-            else:
-                PL2 = int(round(PL2_Tdp_W / power_unit))
-
-            if PL2_Duration_s is None:
-                TW2 = cur_pkg_power_limits['TW2']
-                log(f'[I] {power_source:s} PL2_Duration_s disabled in config.')
-            else:
-                Y, Z = calc_time_window_vars(PL2_Duration_s)
-                TW2 = Y | (Z << 5)
-
             try:
+                if PL1_Tdp_W is None:
+                    PL1 = cur_pkg_power_limits['PL1']
+                    log(f'[I] {power_source:s} PL1_Tdp_W disabled in config.')
+                else:
+                    PL1 = int(round(PL1_Tdp_W / power_unit))
+
+                if PL1_Duration_s is None:
+                    TW1 = cur_pkg_power_limits['TW1']
+                    log(f'[I] {power_source:s} PL1_Duration_s disabled in config.')
+                else:
+                    Y, Z = calc_time_window_vars(PL1_Duration_s)
+                    TW1 = Y | (Z << 5)
+
+                if PL2_Tdp_W is None:
+                    PL2 = cur_pkg_power_limits['PL2']
+                    log(f'[I] {power_source:s} PL2_Tdp_W disabled in config.')
+                else:
+                    PL2 = int(round(PL2_Tdp_W / power_unit))
+
+                if PL2_Duration_s is None:
+                    TW2 = cur_pkg_power_limits['TW2']
+                    log(f'[I] {power_source:s} PL2_Duration_s disabled in config.')
+                else:
+                    Y, Z = calc_time_window_vars(PL2_Duration_s)
+                    TW2 = Y | (Z << 5)
+
                 regs[power_source]['MSR_PKG_POWER_LIMIT'] = _encode_pkg_power_limit(PL1, TW1, PL2, TW2)
             except ValueError as e:
                 fatal(f'Invalid package power limits in [{power_source:s}]: {e}')
@@ -1136,9 +1155,11 @@ def calc_reg_values(platform_info, config):
         c_tdp_target_value = config.getint(power_source, 'cTDP', fallback=None)
         if c_tdp_target_value is not None:
             if platform_info['feature_programmable_tdp_limit'] != 1:
-                log("[W] cTDP setting not supported by this CPU")
+                warning('cTDP setting not supported by this CPU')
             elif platform_info['number_of_additional_tdp_profiles'] < c_tdp_target_value:
-                log("[W] the configured cTDP profile is not supported by this CPU")
+                warning('The configured cTDP profile is not supported by this CPU')
+            elif BACKEND == 'msr' and readmsr('MSR_CONFIG_TDP_CONTROL', 31, 31, cpu=0) == 1:
+                warning('MSR_CONFIG_TDP_CONTROL is locked by firmware: ignoring cTDP.')
             else:
                 valid_c_tdp_target_value = max(0, c_tdp_target_value)
                 regs[power_source]['MSR_CONFIG_TDP_CONTROL'] = valid_c_tdp_target_value
@@ -1192,7 +1213,9 @@ def set_hwp(performance_mode):
 
 
 def _hwp_mode(config):
-    return config.getboolean('AC', 'HWP_Mode', fallback=None) and power['source'] == 'AC'
+    if not config.getboolean('AC', 'HWP_Mode', fallback=False):
+        return None
+    return power['source'] == 'AC'
 
 
 def set_disable_bdprochot():
@@ -1632,9 +1655,9 @@ def _power_thread(state, exit_event):
         wait_t = get_update_rate(config, power_source)
         enable_hwp_mode = config.getboolean('AC', 'HWP_Mode', fallback=None)
         # set HWP less frequently. Just to be safe since (e.g.) TLP might reset this value
-        if enable_hwp_mode and next_hwp_write <= time() and power_source == 'AC':
+        if enable_hwp_mode and next_hwp_write <= monotonic() and power_source == 'AC':
             set_hwp(enable_hwp_mode)
-            next_hwp_write = time() + HWP_INTERVAL
+            next_hwp_write = monotonic() + HWP_INTERVAL
 
         if BACKEND == 'sysfs' and not sysfs_settings_applicable(config, regs):
             fatal(
@@ -1757,6 +1780,18 @@ def test_msr_rw_capabilities():
 
 def monitor(exit_event, wait, cpuid=None):
     """Live-display throttling causes and per-domain power until exit_event is set."""
+    try:
+        _monitor(exit_event, wait, cpuid=cpuid)
+    except Exception:
+        if current_thread() is main_thread():
+            raise
+        warning(f'monitor thread crashed:\n{traceback.format_exc()}', oneshot=False)
+        if args.log:
+            args.log.flush()
+        os._exit(1)
+
+
+def _monitor(exit_event, wait, cpuid=None):
     wait = max(0.1, wait)
     prev_energy = {}
     if MONITOR_POWER_DOMAINS:
@@ -1766,7 +1801,7 @@ def monitor(exit_event, wait, cpuid=None):
         if 'DRAM' in energy_units and cpuid is not None and cpuid[0] == 6 and cpuid[1] in FIXED_DRAM_ENERGY_UNIT_MODELS:
             energy_units['DRAM'] = 15.3e-6
         prev_energy = {
-            domain: (readmsr(msr, cpu=0) * energy_units[domain], time())
+            domain: (readmsr(msr, cpu=0) * energy_units[domain], monotonic())
             for domain, msr in MONITOR_POWER_DOMAINS.items()
         }
 
@@ -1796,9 +1831,10 @@ def monitor(exit_event, wait, cpuid=None):
         for power_plane, msr in MONITOR_POWER_DOMAINS.items():
             energy_unit = energy_units[power_plane]
             energy_j = readmsr(msr, cpu=0) * energy_unit
-            now = time()
+            now = monotonic()
             prev_j, prev_t = prev_energy[power_plane]
-            energy_w = ((energy_j - prev_j) % (2**32 * energy_unit)) / (now - prev_t)
+            elapsed = now - prev_t
+            energy_w = ((energy_j - prev_j) % (2**32 * energy_unit)) / elapsed if elapsed > 0 else 0.0
             prev_energy[power_plane] = (energy_j, now)
             stats2[power_plane] = f'{energy_w:.1f} W'
             # Package already includes Graphics; DRAM is a separate domain.
@@ -1867,6 +1903,10 @@ def main():
     config = load_config()
     if not config_is_enabled(config):
         log('[I] Throttled is disabled in config file... Quitting. :(')
+        if args.log is not None:
+            args.log.flush()
+            args.log.close()
+            args.log = None
         return
 
     select_backend(config)
@@ -1912,15 +1952,29 @@ def main():
         monitor_thread.daemon = True
         monitor_thread.start()
 
+    prev_sigterm = None
+    if current_thread() is main_thread():
+        def _handle_sigterm(signum, frame):
+            raise SystemExit(0)
+
+        prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+
     try:
         asyncio.run(run_dbus_loop(state))
     except KeyboardInterrupt:
         pass
     finally:
+        if prev_sigterm is not None:
+            signal.signal(signal.SIGTERM, prev_sigterm)
         exit_event.set()
         thread.join(timeout=1)
         if monitor_thread is not None:
             monitor_thread.join(timeout=0.1)
+        if args.log is not None:
+            args.log.flush()
+            if not thread.is_alive() and (monitor_thread is None or not monitor_thread.is_alive()):
+                args.log.close()
+                args.log = None
 
 
 if __name__ == '__main__':

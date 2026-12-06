@@ -46,7 +46,8 @@ class PowerSourceFlipTests(unittest.TestCase):
         for source, options, expected in (
             ('AC', {'HWP_Mode': True}, True),
             ('BATTERY', {'HWP_Mode': True}, False),
-            ('AC', {'HWP_Mode': False}, False),
+            ('AC', {'HWP_Mode': False}, None),
+            ('BATTERY', {'HWP_Mode': False}, None),
             ('AC', {}, None),
         ):
             with self.subTest(source=source, options=options):

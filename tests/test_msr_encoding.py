@@ -131,6 +131,38 @@ class MsrEncodingTests(unittest.TestCase):
 
         self.assertIn('PL1', stderr.getvalue())
 
+    def test_calculated_package_power_limit_rejects_unencodable_time_window(self):
+        throttled = load_throttled()
+        config = make_config(
+            {
+                'GENERAL': {'Enabled': 'True'},
+                'AC': {
+                    'Update_Rate_s': '5',
+                    'PL1_Tdp_W': '20',
+                    'PL1_Duration_s': '1e9',
+                },
+            }
+        )
+        platform_info = {
+            'feature_programmable_temperature_target': 0,
+            'feature_programmable_tdp_limit': 0,
+        }
+
+        stderr = io.StringIO()
+        with mock.patch.object(throttled, 'get_power_unit', return_value=1):
+            with mock.patch.object(throttled, 'get_time_unit', return_value=1.0 / 1024):
+                with mock.patch.object(
+                    throttled,
+                    'get_cur_pkg_power_limits',
+                    return_value={'PL1': 1, 'TW1': 0, 'PL2': 1, 'TW2': 0},
+                ):
+                    with mock.patch.object(throttled, 'warning'):
+                        with redirect_stderr(stderr):
+                            with self.assertRaises(SystemExit):
+                                throttled.calc_reg_values(platform_info, config)
+
+        self.assertIn('Invalid package power limits in [AC]', stderr.getvalue())
+
     def test_icc_max_encoder_rejects_malformed_planes_and_currents(self):
         throttled = load_throttled()
 

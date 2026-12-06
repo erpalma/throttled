@@ -12,8 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "throttled maintainers" }]
 dependencies = [
-    "configparser==7.2.0",
-    "dbus-fast==5.0.22",
+    "dbus-fast>=5.0.22",
 ]
 classifiers = [
     "Environment :: No Input/Output (Daemon)",
