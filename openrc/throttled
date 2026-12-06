@@ -4,3 +4,7 @@ command_args="--config /etc/throttled.conf"
 pidfile=${pidfile-/var/run/throttled.pid}
 description="Stop Intel throttling"
 command_background="yes"
+
+depend() {
+    need dbus
+}

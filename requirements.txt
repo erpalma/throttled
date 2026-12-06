@@ -1,2 +1,1 @@
-configparser==7.2.0
-dbus-fast==5.0.22
+dbus-fast>=5.0.22

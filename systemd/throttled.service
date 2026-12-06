@@ -1,5 +1,6 @@
 [Unit]
 Description=Stop Intel throttling
+After=dbus.service upower.service
 
 [Service]
 Type=simple
