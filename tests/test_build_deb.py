@@ -1,5 +1,6 @@
 import io
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -11,6 +12,7 @@ from throttled_version import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'build-deb.sh'
+HAS_DPKG_DEB = shutil.which('dpkg-deb') is not None
 
 
 class BuildDebTests(unittest.TestCase):
@@ -23,6 +25,7 @@ class BuildDebTests(unittest.TestCase):
         self.assertIn('--version', result.stdout)
         self.assertIn('<project-version>+git.<short-sha>', result.stdout)
 
+    @unittest.skipUnless(HAS_DPKG_DEB, 'dpkg-deb is not installed')
     def test_default_version_uses_release_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = subprocess.run([str(SCRIPT), '--output-dir', tmp], cwd=ROOT, text=True, capture_output=True)
@@ -34,6 +37,7 @@ class BuildDebTests(unittest.TestCase):
             self.assertTrue(deb.name.endswith('_all.deb'), result.stdout)
             self.assertTrue(deb.exists(), result.stdout)
 
+    @unittest.skipUnless(HAS_DPKG_DEB, 'dpkg-deb is not installed')
     def test_builds_deb_with_expected_metadata_and_contents(self):
         with tempfile.TemporaryDirectory() as tmp:
             test_version = f'{__version__}+test'
