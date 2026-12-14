@@ -132,6 +132,8 @@ class PR394FixTests(unittest.TestCase):
             0x3E34: throttled.MCHBAR_ADDRESS_MASK_39_15,  # Whiskey Lake (#437)
             0x3ED0: throttled.MCHBAR_ADDRESS_MASK_39_15,  # Coffee Lake-U
             0x9B51: throttled.MCHBAR_ADDRESS_MASK_39_15,  # Comet Lake-U 6+2
+            0x8A02: throttled.MCHBAR_ADDRESS_MASK_39_15,  # Ice Lake-U 2+2 (#440)
+            0x8A12: throttled.MCHBAR_ADDRESS_MASK_39_15,  # Ice Lake-U 4+2
             0x9A02: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake-UP4 2-core
             0x9A04: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake-UP3 2-core
             0x9A12: throttled.MCHBAR_ADDRESS_MASK_39_17,  # Tiger Lake-UP4 4-core
